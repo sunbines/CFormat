@@ -99,10 +99,13 @@ fn physical_and_lexical_protection() {
         "        call('x');\r\n        if(x){ x++; }\r\n        NZFS_logDbg(x);\r\n}"
     );
     let cfg = config("  Whitespace: {Enabled: true, SpaceBeforeControlParens: true, SpaceBeforeControlBrace: true}\n  TabConversion: {Enabled: true, TabWidth: 4, Style: Tab}");
-    let expected = source.replace(
-        "        if(x){ x++; }\r\n        NZFS_logDbg",
-        "\t\tif (x) { x++; }\r\n\t\tNZFS_logDbg",
-    );
+    let expected = source
+        .replace(
+            "        if(x){ x++; }\r\n        NZFS_logDbg",
+            "\t\tif (x) { x++; }\r\n\t\tNZFS_logDbg",
+        )
+        .replace("         if(x){ x++; }", "\t\t if (x) { x++; }")
+        .replace("         if(x){ x--; }", "\t\t if (x) { x--; }");
     verify(source, &cfg, &expected);
 }
 

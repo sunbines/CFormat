@@ -1,14 +1,16 @@
 #![forbid(unsafe_code)]
 
 mod file_io;
+mod syntax_log;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use cformat::{format_source, Config, FormatError, FormatResult};
+use cformat::{format_linewise, format_source, Config, FormatError, FormatResult};
 use clap::Parser;
 use file_io::{discover, write_atomic, Input};
+use syntax_log::SyntaxLog;
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -31,6 +33,12 @@ struct Cli {
     diff: bool,
     #[arg(long)]
     check: bool,
+    /// Write unparsed source excerpts to a new diagnostic log.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["init", "validate_config", "list_rules"])]
+    syntax_log: Option<PathBuf>,
+    /// Format leading whitespace by physical line, without checking syntax.
+    #[arg(long, conflicts_with_all = ["init", "validate_config", "list_rules", "syntax_log"])]
+    line_only: bool,
     #[arg(value_name = "PATH")]
     paths: Vec<PathBuf>,
 }
@@ -131,12 +139,37 @@ fn run(cli: Cli) -> Result<u8, CliError> {
             .map(Input::file)
             .collect::<Result<Vec<_>, _>>()?
     };
+    let mut syntax_log = cli.syntax_log.map(SyntaxLog::open).transpose()?;
+    let format = if cli.line_only {
+        format_linewise
+    } else {
+        format_source
+    };
     let mut plans = Vec::with_capacity(inputs.len());
     let mut skipped = 0;
     let mut changed = 0;
     for input in inputs {
-        let result = format_source(&input.source, &config)
-            .map_err(|error| CliError::Format(input.path.clone(), error))?;
+        let result = match format(&input.source, &config) {
+            Ok(result) => result,
+            Err(error) => {
+                if let Some(mut log) = syntax_log.take() {
+                    if let FormatError::Rule(reason) = &error {
+                        log.record(&input, &config, reason)?;
+                    }
+                    log.finish()?;
+                }
+                return Err(CliError::Format(input.path, error));
+            }
+        };
+        if result.skipped {
+            if let Some(log) = &mut syntax_log {
+                let reason = result
+                    .diagnostics
+                    .first()
+                    .map_or("skipped", |item| item.message.as_str());
+                log.record(&input, &config, reason)?;
+            }
+        }
         if result.changed && cli.write {
             input.verify()?;
         }
@@ -147,6 +180,9 @@ fn run(cli: Cli) -> Result<u8, CliError> {
         skipped += usize::from(result.skipped);
         changed += usize::from(result.changed);
         plans.push((input, result));
+    }
+    if let Some(log) = syntax_log {
+        log.finish()?;
     }
     if skipped != 0 {
         eprintln!("cformat: skipped {skipped} of {} inputs", plans.len());

@@ -12,7 +12,7 @@ Language: Cpp
 # BreakBeforeBraces: Custom
 # BraceWrapping:
 #   AfterFunction: true             # 函数左大括号另起一行
-#   AfterControlStatement: Never    # Never 同行，MultiLine 多行头换行，Always 总是换行
+#   AfterControlStatement: Never    # Never 同行并写作 ) {，MultiLine 多行头换行，Always 总是换行
 #   AfterCaseLabel: false            # case 标签后的块左大括号同行
 #   AfterStruct: false               # struct 左大括号同行
 #   AfterEnum: false                 # enum 左大括号同行
@@ -34,3 +34,8 @@ Language: Cpp
 # IndentCaseLabels: false           # false 与 switch 对齐，true 多一级
 # IndentGotoLabels: false           # false 标签顶格，true 向外层缩进
 # SpaceBeforeParens: ControlStatements # if、for、while、switch 的左括号前一个空格
+
+# 给来自其他文件、展开为完整语句且可省略分号的项目宏使用。
+# 同一文件里可确认的宏定义通常会自动识别。
+# StatementMacros:
+#   - REQBASE_INIT

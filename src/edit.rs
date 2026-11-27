@@ -112,7 +112,8 @@ pub(crate) fn apply(
         output.replace_range(edit.start..edit.end, &edit.replacement);
     }
 
-    let parsed = SourceContext::parse(&output).map_err(|error| fail(&error.to_string()))?;
+    let parsed = SourceContext::parse(&output, ctx.statement_macros)
+        .map_err(|error| fail(&error.to_string()))?;
     if parsed.skip_reason().is_some() || parsed.lines.len() != ctx.lines.len() {
         return Err(fail("changed syntax validity or physical line count"));
     }
@@ -144,7 +145,7 @@ pub(crate) fn apply(
         }
     }
     // Compare leaf tokens and every node's kind and child count in preorder.
-    if signature(ctx) != signature(&parsed) {
+    if signature(ctx) != signature(&parsed) || !ctx.same_adapted_tokens(&parsed) {
         return Err(fail("CST structure or token text changed"));
     }
     Ok(output)
@@ -213,7 +214,8 @@ pub(crate) fn apply_braces(
     }
     output.push_str(&ctx.source[cursor..]);
 
-    let parsed = SourceContext::parse(&output).map_err(|error| fail(&error.to_string()))?;
+    let parsed = SourceContext::parse(&output, ctx.statement_macros)
+        .map_err(|error| fail(&error.to_string()))?;
     let protected = |source: &SourceContext<'_>| {
         source
             .lines
@@ -224,6 +226,7 @@ pub(crate) fn apply_braces(
     };
     if parsed.skip_reason().is_some()
         || signature(ctx) != signature(&parsed)
+        || !ctx.same_adapted_tokens(&parsed)
         || !protected(ctx)
             .into_iter()
             .map(|range| &ctx.source[range])
@@ -307,7 +310,7 @@ mod tests {
             "Version: 1\nRules: {BraceWrapping: {Enabled: true, AfterFunction: true}}",
         )
         .unwrap();
-        let ctx = SourceContext::parse("void f(void) {\n    if (1) {}\n}\n").unwrap();
+        let ctx = SourceContext::parse("void f(void) {\n    if (1) {}\n}\n", &[]).unwrap();
         let function_gap = 12..13;
         let control_gap = 25..26;
         let brace_edit = |range, replacement: &str| {
@@ -326,7 +329,7 @@ mod tests {
 
     #[test]
     fn denies_invalid_edits() {
-        let ctx = SourceContext::parse("int f(void) {\n    return 0;\n}\n").unwrap();
+        let ctx = SourceContext::parse("int f(void) {\n    return 0;\n}\n", &[]).unwrap();
         let line = &ctx.lines[1];
         let edit = || {
             TextEdit::new(

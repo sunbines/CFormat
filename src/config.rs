@@ -64,6 +64,7 @@ pub struct Rules {
     pub whitespace: Whitespace,
     pub brace_wrapping: BraceWrapping,
     pub pointer_alignment: PointerAlignment,
+    pub statement_macros: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -226,6 +227,16 @@ impl Config {
                 self.version
             )));
         }
+        if let Some(name) = self
+            .rules
+            .statement_macros
+            .iter()
+            .find(|name| !is_identifier(name))
+        {
+            return Err(FormatError::Config(format!(
+                "invalid StatementMacros identifier {name:?}"
+            )));
+        }
         let indent = &self.rules.indentation;
         let tabs = &self.rules.tab_conversion;
         width(
@@ -254,4 +265,12 @@ impl Config {
 
 fn yaml_error(error: serde_yaml_ng::Error) -> FormatError {
     FormatError::Config(error.to_string())
+}
+
+pub(crate) fn is_identifier(word: &str) -> bool {
+    let mut bytes = word.bytes();
+    bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }

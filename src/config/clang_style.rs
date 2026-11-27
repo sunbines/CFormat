@@ -22,6 +22,7 @@ struct Style {
     use_tab: Option<StyleTabs>,
     indent_case_labels: Option<bool>,
     indent_goto_labels: Option<bool>,
+    statement_macros: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +161,7 @@ pub(super) fn parse(value: Value) -> Result<Config, FormatError> {
             whitespace,
             brace_wrapping,
             pointer_alignment,
+            statement_macros: style.statement_macros,
         },
     })
 }

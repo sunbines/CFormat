@@ -3,7 +3,7 @@
 
 Name:           cformat
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        10%{?dist}
 Summary:        Opt-in, source-preserving formatter for C
 # The repository does not currently declare a project license.
 License:        Unspecified

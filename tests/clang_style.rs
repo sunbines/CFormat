@@ -37,7 +37,7 @@ fn configuration_inactivates_unset_options() {
             "BreakBeforeBraces: Attach\nBraceWrapping: {AfterFunction: true}",
             source
         ),
-        source
+        "int  * p;\nvoid f(int x) { if(x) {x++;} }\n"
     );
 }
 
@@ -154,5 +154,29 @@ fn setting_label_style_alone_preserves_unrelated_indent() {
     assert_eq!(
         format("IndentGotoLabels: true", source),
         source.replace("        later:", "    later:")
+    );
+}
+
+#[test]
+fn explicit_same_line_braces_have_one_space_before_opening_brace() {
+    let source =
+        "void f(int x){\n    if(x){ x++; } else\t  { x--; }\n    for(;x;--x) {\n    }\n}\n";
+    let expected =
+        "void f(int x) {\n    if(x) { x++; } else { x--; }\n    for(;x;--x) {\n    }\n}\n";
+    assert_eq!(format("BreakBeforeBraces: Attach", source), expected);
+    assert_eq!(
+        format(
+            "BreakBeforeBraces: Custom\nBraceWrapping: {AfterControlStatement: Never}",
+            source
+        ),
+        expected.replace("void f(int x) {", "void f(int x){")
+    );
+    assert_eq!(
+        format("BreakBeforeBraces: Custom\nBraceWrapping: {}", source),
+        source
+    );
+    assert_eq!(
+        format("Version: 1\nRules:\n  BraceWrapping: {Enabled: true, AfterControlStatement: Never}\n  Whitespace: {Enabled: true, SpaceBeforeControlBrace: false}", source),
+        "void f(int x){\n    if(x){ x++; } else { x--; }\n    for(;x;--x){\n    }\n}\n"
     );
 }

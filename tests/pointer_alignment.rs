@@ -64,6 +64,7 @@ fn handles_qualifiers_and_preserves_multiline_and_protected_declarations() {
         input,
         &input
             .replace("int * here;", "int* here;")
+            .replace("int *   conditional;", "int* conditional;")
             .replace("int * const * qualified;", "int* const* qualified;"),
     );
     check(
@@ -71,6 +72,7 @@ fn handles_qualifiers_and_preserves_multiline_and_protected_declarations() {
         input,
         &input
             .replace("int * here;", "int *here;")
+            .replace("int *   conditional;", "int *conditional;")
             .replace("int * const * qualified;", "int *const *qualified;"),
     );
 }

@@ -108,9 +108,11 @@ fn invalid_input_is_reported_and_write_plans_are_prevalidated() {
     fs::write(&bad, "int f( {").unwrap();
     let check = run(&dir, &["--check", "a.c", "b.c"], None);
     assert_eq!(code(&check), 4);
-    assert!(String::from_utf8(check.stderr)
-        .unwrap()
-        .contains("skipped 1 of 2"));
+    let diagnostics = String::from_utf8(check.stderr).unwrap();
+    assert!(diagnostics.contains("skipped 1 of 2"));
+    assert!(diagnostics
+        .contains("Tree-sitter could not parse C before preprocessing at line 1, column "));
+    assert!(diagnostics.contains("unexpected syntax near") || diagnostics.contains("expected "));
     let write = run(&dir, &["-i", "b.c"], None);
     assert_eq!(code(&write), 0);
     assert_eq!(fs::read_to_string(bad).unwrap(), "int f( {");
@@ -194,7 +196,9 @@ fn init_creates_clang_format_and_omitted_options_preserve_source() {
     );
 
     fs::write(config, "BreakBeforeBraces: Linux\n").unwrap();
-    let expected = SOURCE.replace("f(int x) {", "f(int x)\n{");
+    let expected = SOURCE
+        .replace("f(int x) {", "f(int x)\n{")
+        .replace("if(x){", "if(x) {");
     assert_eq!(
         run(&dir, &["--stdin"], Some(SOURCE.as_bytes())).stdout,
         expected.as_bytes()
@@ -211,4 +215,127 @@ fn init_creates_clang_format_and_omitted_options_preserve_source() {
         .stdout,
         SOURCE.as_bytes()
     );
+}
+
+#[test]
+fn reports_a_macro_recovery_location_without_modifying_input() {
+    let dir = setup();
+    let source = "#define NZFS_FIELD(name) int name;\nstruct nzfs { NZFS_FIELD(value) };\n";
+    let path = dir.path().join("macro.c");
+    fs::write(&path, source).unwrap();
+
+    let check = run(&dir, &["--check", "macro.c"], None);
+    assert_eq!(code(&check), 4);
+    let diagnostic = String::from_utf8(check.stderr).unwrap();
+    assert!(
+        diagnostic
+            .contains("Tree-sitter could not parse C before preprocessing at line 2, column "),
+        "{diagnostic}"
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn syntax_log_collects_source_context_for_each_skipped_file() {
+    let dir = setup();
+    let source = "#define NZFS_FIELD(name) int name;\r\nstruct nzfs { NZFS_FIELD(value) };\r\n";
+    fs::write(dir.path().join("macro.c"), source).unwrap();
+    fs::write(dir.path().join("broken.c"), "int f( {\n").unwrap();
+    fs::write(dir.path().join("good.c"), EXPECTED).unwrap();
+
+    let check = run(
+        &dir,
+        &["--check", "--syntax-log", "syntax.log", "-r", "."],
+        None,
+    );
+    assert_eq!(code(&check), 4);
+    assert!(check.stdout.is_empty());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("macro.c")).unwrap(),
+        source
+    );
+    let log = fs::read_to_string(dir.path().join("syntax.log")).unwrap();
+    assert!(log.contains("macro.c: Tree-sitter"));
+    assert!(log.contains("broken.c: Tree-sitter"));
+    assert!(!log.contains("good.c:"));
+    assert!(log.contains("line 2, column "));
+    assert!(log.contains("1 | #define NZFS_FIELD(name) int name;"));
+    assert!(log.contains(">      2 | struct nzfs { NZFS_FIELD(value) };"));
+
+    let good = run(
+        &dir,
+        &["--check", "--syntax-log", "good.log", "good.c"],
+        None,
+    );
+    assert_eq!(code(&good), 0);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("good.log")).unwrap(),
+        "No syntax failures recorded.\n"
+    );
+}
+
+#[test]
+fn syntax_log_is_flushed_on_a_strict_parse_failure() {
+    let dir = setup();
+    fs::write(
+        dir.path().join("strict.conf"),
+        concat!(
+            "Version: 1\nSafety: {OnSyntaxError: Error}\n",
+            "Rules: {Whitespace: {Enabled: true, SpaceBeforeControlParens: true}}\n"
+        ),
+    )
+    .unwrap();
+    let source = "void f(void) {\n    int invalid = ;\n}\n";
+    let output = run(
+        &dir,
+        &[
+            "-c",
+            "strict.conf",
+            "--check",
+            "--syntax-log",
+            "strict.log",
+            "--stdin",
+        ],
+        Some(source.as_bytes()),
+    );
+    assert_eq!(code(&output), 4);
+    let log = fs::read_to_string(dir.path().join("strict.log")).unwrap();
+    assert!(log.contains("<stdin>: Tree-sitter"));
+    assert!(log.contains("int invalid = ;"));
+}
+
+#[test]
+fn syntax_log_cannot_overwrite_a_source_file() {
+    let dir = setup();
+    let path = dir.path().join("main.c");
+    fs::write(&path, SOURCE).unwrap();
+    let write = run(&dir, &["-i", "--syntax-log", "main.c", "main.c"], None);
+    assert_eq!(code(&write), 3);
+    assert_eq!(fs::read_to_string(path).unwrap(), SOURCE);
+}
+
+#[test]
+fn line_only_checks_and_writes_input_without_a_cst() {
+    let dir = setup();
+    let path = dir.path().join("macro.c");
+    let source = "void f(void) {\nUNKNOWN_MACRO(x)\n}\n";
+    fs::write(&path, source).unwrap();
+    let normal = run(&dir, &["--check", "macro.c"], None);
+    assert_eq!(code(&normal), 4);
+    let check = run(&dir, &["--line-only", "--check", "macro.c"], None);
+    assert_eq!(code(&check), 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    let write = run(&dir, &["--line-only", "-i", "macro.c"], None);
+    assert_eq!(code(&write), 0);
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "void f(void) {\n\tUNKNOWN_MACRO(x)\n}\n"
+    );
+    let conflict = run(
+        &dir,
+        &["--line-only", "--syntax-log", "parser.log", "macro.c"],
+        None,
+    );
+    assert_eq!(code(&conflict), 2);
+    assert!(!dir.path().join("parser.log").exists());
 }

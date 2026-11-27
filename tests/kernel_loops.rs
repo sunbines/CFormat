@@ -31,7 +31,7 @@ fn kernel_loop_names_are_available_without_configuration() {
     for header in macro_heads {
         source.push_str(&format!(" {header}{{\nwork();\n  }}\n"));
         let (name, args) = header.split_once('(').unwrap();
-        expected.push_str(&format!("    {name} ({args}{{\n        work();\n    }}\n"));
+        expected.push_str(&format!("    {name} ({args} {{\n        work();\n    }}\n"));
     }
     source.push_str("}\n");
     expected.push_str("}\n");
@@ -95,7 +95,10 @@ fn macro_definitions_comments_strings_and_expression_contexts_remain_protected()
         "    list_for_each(pos,head) {work();}\n",
         "}\n",
     );
-    let expected = source.replace("#endif\n    list_for_each(", "#endif\n    list_for_each (");
+    let expected = source.replace(
+        "    list_for_each(pos,head) {work();}",
+        "    list_for_each (pos,head) {work();}",
+    );
     verify("SpaceBeforeParens: ControlStatements", source, &expected);
 }
 

@@ -5,13 +5,16 @@ pub mod config;
 mod edit;
 mod indentation;
 mod kernel_loops;
+mod kernel_macros;
+mod line_mode;
 mod pointer_alignment;
 mod source;
 mod whitespace;
 
 pub use config::Config;
 pub use edit::{RuleId, TextEdit};
-pub use source::SourceContext;
+pub use line_mode::format_linewise;
+pub use source::{inspect_syntax, inspect_syntax_with_config, SourceContext, SyntaxIssue};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FormatError {
@@ -50,7 +53,7 @@ pub fn format_source(source: &str, config: &Config) -> Result<FormatResult, Form
     if rules.is_empty() {
         return Ok(result(source, source.to_owned(), false, Vec::new()));
     }
-    let initial = SourceContext::parse(source)?;
+    let initial = SourceContext::parse(source, &config.rules.statement_macros)?;
     if let Some(reason) = initial.skip_reason() {
         if matches!(config.safety.on_syntax_error, config::OnSyntaxError::Error) {
             return Err(FormatError::Rule(reason.into()));
@@ -131,7 +134,7 @@ fn format_pass(
     let mut diagnostics = Vec::new();
 
     for rule in rules {
-        let ctx = SourceContext::parse(&output)?;
+        let ctx = SourceContext::parse(&output, &config.rules.statement_macros)?;
         if let Some(reason) = ctx.skip_reason() {
             return Err(FormatError::Validation(reason.into()));
         }
@@ -168,7 +171,7 @@ fn format_pass(
         };
     }
     if config.rules.brace_wrapping.enabled && config.rules.brace_wrapping.indent_braces.is_some() {
-        let ctx = SourceContext::parse(&output)?;
+        let ctx = SourceContext::parse(&output, &config.rules.statement_macros)?;
         let edits = brace_wrapping::brace_prefixes(&ctx, &config.rules)
             .into_iter()
             .map(|(range, replacement)| {

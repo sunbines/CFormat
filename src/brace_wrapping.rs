@@ -29,20 +29,23 @@ pub(crate) fn placements(ctx: &SourceContext<'_>, options: &BraceWrapping) -> Ve
     for_each_block(ctx, options, |block| {
         let open = block.open;
         let close = block.close;
-        let gap = block.left.end_byte()..open.start_byte();
-        let left_row = ctx.row(block.left.end_byte() - 1);
+        let left_end = ctx.end_with_attributes(block.left.end_byte(), open.start_byte());
+        let gap = left_end..open.start_byte();
+        let left_row = ctx.row(left_end - 1);
         let open_row = ctx.row(open.start_byte());
         let mut wrapped = left_row != open_row;
-        let prefix = prefix_at(ctx, block.anchor.start_byte());
+        let prefix = prefix_at(ctx, ctx.start_with_attributes(block.anchor.start_byte()));
 
         if let Some(wrap) = block.wrap.filter(|_| safe_gap(ctx, &gap)) {
-            if wrap != wrapped {
+            if !wrap || !wrapped {
                 let replacement = if wrap {
                     format!("{}{prefix}", newline_at(ctx, left_row))
                 } else {
                     " ".into()
                 };
-                edits.push((gap, replacement));
+                if ctx.source[gap.clone()] != replacement {
+                    edits.push((gap, replacement));
+                }
                 wrapped = wrap;
             }
         }
@@ -100,16 +103,17 @@ pub(crate) fn brace_prefixes(ctx: &SourceContext<'_>, rules: &Rules) -> Vec<Repl
     let mut edits = Vec::new();
     for_each_block(ctx, options, |block| {
         let open = block.open;
-        if ctx.row(block.left.end_byte() - 1) == ctx.row(open.start_byte()) {
+        let left_end = ctx.end_with_attributes(block.left.end_byte(), open.start_byte());
+        if ctx.row(left_end - 1) == ctx.row(open.start_byte()) {
             return;
         }
-        let anchor = &ctx.lines[ctx.row(block.anchor.start_byte())];
+        let anchor = &ctx.lines[ctx.row(ctx.start_with_attributes(block.anchor.start_byte()))];
         if anchor.protected
             || matches!(
                 ctx.source.as_bytes().get(anchor.indent_end),
                 Some(b'{' | b'}')
             )
-            || !safe_gap(ctx, &(block.left.end_byte()..open.start_byte()))
+            || !safe_gap(ctx, &(left_end..open.start_byte()))
         {
             return;
         }

@@ -292,6 +292,15 @@ impl Plan<'_, '_> {
                     self.keep_multiline_start(node);
                 }
             }
+            "preproc_if" | "preproc_ifdef" | "preproc_elif" | "preproc_elifdef"
+            | "preproc_else" => {
+                let condition = node
+                    .child_by_field_name("condition")
+                    .or_else(|| node.child_by_field_name("name"));
+                for child in named_children(node).filter(|child| Some(*child) != condition) {
+                    self.visit(child, level, case_level)?;
+                }
+            }
             "comment" => {}
             kind if kind.starts_with("preproc_") => {}
             "declaration" | "type_definition" | "field_declaration" | "struct_specifier"
@@ -341,7 +350,8 @@ impl Plan<'_, '_> {
         }
     }
 
-    fn plan_unit(&mut self, range: Range<usize>, target: usize) {
+    fn plan_unit(&mut self, mut range: Range<usize>, target: usize) {
+        range.start = self.ctx.start_with_attributes(range.start);
         let row = self.ctx.row(range.start);
         let first = &self.ctx.lines[row];
         let text = self.ctx.source[range.clone()].trim_end_matches([' ', '\t', '\r', '\n']);

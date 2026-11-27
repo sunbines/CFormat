@@ -8,6 +8,32 @@ use crate::FormatError;
 const LOOP_MACROS: &[&str] = &[
     "list_for_each",
     "list_for_each_safe",
+    "list_for_each_rcu",
+    "list_for_each_continue",
+    "list_for_each_prev",
+    "list_for_each_prev_safe",
+    "list_for_each_entry_reverse",
+    "list_for_each_entry_continue",
+    "list_for_each_entry_continue_reverse",
+    "list_for_each_entry_from",
+    "list_for_each_entry_from_reverse",
+    "list_for_each_entry_safe_continue",
+    "list_for_each_entry_safe_from",
+    "list_for_each_entry_safe_reverse",
+    "list_for_each_entry_srcu",
+    "list_for_each_entry_lockless",
+    "list_for_each_entry_continue_rcu",
+    "list_for_each_entry_from_rcu",
+    "hlist_for_each",
+    "hlist_for_each_safe",
+    "hlist_for_each_entry_continue",
+    "hlist_for_each_entry_from",
+    "hlist_for_each_entry_srcu",
+    "hlist_for_each_entry_rcu_notrace",
+    "hlist_for_each_entry_rcu_bh",
+    "hlist_for_each_entry_continue_rcu",
+    "hlist_for_each_entry_continue_rcu_bh",
+    "hlist_for_each_entry_from_rcu",
     "list_for_each_entry",
     "list_for_each_entry_safe",
     "list_for_each_entry_rcu",
@@ -15,6 +41,10 @@ const LOOP_MACROS: &[&str] = &[
     "hlist_for_each_entry_safe",
     "hlist_for_each_entry_rcu",
     "for_each_cpu",
+    "for_each_cpu_and",
+    "for_each_netdev",
+    "for_each_netdev_safe",
+    "for_each_netdev_rcu",
     "for_each_online_cpu",
     "for_each_possible_cpu",
     "for_each_node",
@@ -127,7 +157,7 @@ fn macro_head(node: Node<'_>) -> Option<(Node<'_>, Range<usize>)> {
     }
 }
 
-fn touches_splice(source: &str, start: usize, end: usize) -> bool {
+pub(crate) fn touches_splice(source: &str, start: usize, end: usize) -> bool {
     let left = &source[..start];
     let line_start = left.rfind('\n').map_or(0, |offset| offset + 1);
     let preceding = if line_start == 0 {

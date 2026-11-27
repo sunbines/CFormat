@@ -20,7 +20,9 @@ pub struct SourceContext<'a> {
     pub(crate) lines: Vec<Line>,
     pub(crate) notices: Vec<String>,
     kernel_loop_names: Vec<Range<usize>>,
-    skip: Option<&'static str>,
+    macro_sites: Vec<crate::kernel_macros::Site>,
+    pub(crate) statement_macros: &'a [String],
+    skip: Option<String>,
 }
 
 pub(crate) fn named_children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
@@ -49,7 +51,10 @@ pub(crate) fn walk(node: Node<'_>, mut visit: impl FnMut(Node<'_>)) {
 }
 
 impl<'a> SourceContext<'a> {
-    pub(crate) fn parse(source: &'a str) -> Result<Self, FormatError> {
+    pub(crate) fn parse(
+        source: &'a str,
+        statement_macros: &'a [String],
+    ) -> Result<Self, FormatError> {
         let mut parser = Parser::new();
         parser
             .set_language(&tree_sitter_c::LANGUAGE.into())
@@ -57,7 +62,11 @@ impl<'a> SourceContext<'a> {
         let tree = parser
             .parse(source, None)
             .ok_or_else(|| FormatError::Rule("parser returned no tree".into()))?;
-        let (tree, kernel_loop_names) = crate::kernel_loops::adapt(&mut parser, source, tree)?;
+        let crate::kernel_macros::Adapted {
+            tree,
+            loop_names: kernel_loop_names,
+            sites: macro_sites,
+        } = crate::kernel_macros::adapt(&mut parser, source, tree, statement_macros)?;
         let mut start = 0;
         let lines = source
             .split_inclusive('\n')
@@ -85,17 +94,17 @@ impl<'a> SourceContext<'a> {
             })
             .collect();
         let skip = if tree.root_node().has_error() {
-            Some("Tree-sitter reported ERROR or missing syntax")
+            Some(syntax_diagnostic(&tree, source))
         } else if ["??/", "??=", "??<", "??>", "??(", "??)"]
             .iter()
             .any(|text| source.contains(text))
         {
-            Some("possible C trigraph changes physical lines or directives")
+            Some("possible C trigraph changes physical lines or directives".into())
         } else if source
             .split_inclusive('\n')
             .any(|line| line.strip_suffix("\r\n").unwrap_or(line).contains('\r'))
         {
-            Some("bare carriage return is unsupported")
+            Some("bare carriage return is unsupported".into())
         } else {
             None
         };
@@ -105,6 +114,8 @@ impl<'a> SourceContext<'a> {
             lines,
             notices: Vec::new(),
             kernel_loop_names,
+            macro_sites,
+            statement_macros,
             skip,
         };
         if context.skip.is_none() {
@@ -113,8 +124,8 @@ impl<'a> SourceContext<'a> {
         Ok(context)
     }
 
-    pub(crate) fn skip_reason(&self) -> Option<&'static str> {
-        self.skip
+    pub(crate) fn skip_reason(&self) -> Option<&str> {
+        self.skip.as_deref()
     }
 
     pub(crate) fn row(&self, offset: usize) -> usize {
@@ -139,6 +150,47 @@ impl<'a> SourceContext<'a> {
         node.byte_range()
     }
 
+    pub(crate) fn same_adapted_tokens(&self, after: &SourceContext<'_>) -> bool {
+        self.macro_sites
+            .iter()
+            .map(|site| (site.kind, &self.source[site.bytes.clone()]))
+            .eq(after
+                .macro_sites
+                .iter()
+                .map(|site| (site.kind, &after.source[site.bytes.clone()])))
+    }
+
+    pub(crate) fn start_with_attributes(&self, mut start: usize) -> usize {
+        let index = self
+            .macro_sites
+            .partition_point(|site| site.bytes.end <= start);
+        for site in self.macro_sites[..index].iter().rev() {
+            if site.kind != crate::kernel_macros::Kind::Attribute
+                || !crate::edit::horizontal(&self.source[site.bytes.end..start])
+            {
+                break;
+            }
+            start = site.bytes.start;
+        }
+        start
+    }
+
+    pub(crate) fn end_with_attributes(&self, mut end: usize, before: usize) -> usize {
+        let index = self
+            .macro_sites
+            .partition_point(|site| site.bytes.start < end);
+        for site in &self.macro_sites[index..] {
+            if site.kind != crate::kernel_macros::Kind::Attribute
+                || site.bytes.end > before
+                || !crate::edit::horizontal(&self.source[end..site.bytes.start])
+            {
+                break;
+            }
+            end = site.bytes.end;
+        }
+        end
+    }
+
     fn protect(&mut self) {
         let mut ranges = Vec::new();
         let mut comments = Vec::new();
@@ -150,12 +202,9 @@ impl<'a> SourceContext<'a> {
                 comments.push(node.byte_range());
             }
             "string_literal" | "char_literal" | "system_lib_string" => ranges.push(self.rows(node)),
-            "preproc_if"
-            | "preproc_ifdef"
-            | "preproc_function_def"
-            | "preproc_def"
-            | "preproc_include"
-            | "preproc_call" => ranges.push(self.rows(node)),
+            "preproc_function_def" | "preproc_def" | "preproc_include" | "preproc_call" => {
+                ranges.push(self.rows(node))
+            }
             "gnu_asm_expression"
             | "attribute_specifier"
             | "ms_declspec_modifier"
@@ -188,7 +237,8 @@ impl<'a> SourceContext<'a> {
             _ => {}
         });
         if uncertain {
-            self.skip = Some("nested function or macro-generated block has uncertain structure");
+            self.skip =
+                Some("nested function or macro-generated block has uncertain structure".into());
             return;
         }
         if !uncertain_ranges.is_empty() {
@@ -233,7 +283,6 @@ impl<'a> SourceContext<'a> {
         }
 
         let mut continuation = false;
-        let mut conditional = Vec::new();
         let mut comment_index = 0;
         let mut directive_lines = vec![false; self.lines.len()];
         let mut transitions = vec![""; self.lines.len()];
@@ -251,7 +300,7 @@ impl<'a> SourceContext<'a> {
                     (Some(b'/'), Some(b'/' | b'*')) | (Some(b'*'), Some(b'/'))
                 )
             {
-                self.skip = Some("physical splice can form a C comment delimiter");
+                self.skip = Some("physical splice can form a C comment delimiter".into());
                 return;
             }
             if let Some(fragment) = unspliced {
@@ -295,7 +344,8 @@ impl<'a> SourceContext<'a> {
                     let text = self.source[next.indent_end..next.content_end].trim_start();
                     text.starts_with('#') || text.starts_with("%:")
                 }) {
-                    self.skip = Some("preprocessing directive starts after a physical splice");
+                    self.skip =
+                        Some("preprocessing directive starts after a physical splice".into());
                     return;
                 }
             }
@@ -320,23 +370,9 @@ impl<'a> SourceContext<'a> {
                         "endif" => "close",
                         _ => "",
                     };
-                    match name {
-                        "if" | "ifdef" | "ifndef" => conditional.push(row),
-                        "endif" => {
-                            if let Some(start) = conditional.pop() {
-                                ranges.push(start..row + 1);
-                            } else {
-                                self.skip = Some("unmatched conditional compilation directive");
-                            }
-                        }
-                        _ => {}
-                    }
                 }
             }
             continuation = splice;
-        }
-        if !conditional.is_empty() {
-            self.skip = Some("unterminated conditional compilation group");
         }
         if transitions.iter().any(|&transition| !transition.is_empty()) {
             walk(self.tree.root_node(), |node| {
@@ -355,8 +391,9 @@ impl<'a> SourceContext<'a> {
                 }
             });
             if !balanced_branches(&transitions, &tokens) {
-                self.skip =
-                    Some("conditional compilation branches have uncertain delimiter balance");
+                self.skip = Some(
+                    "conditional compilation branches have uncertain delimiter balance".into(),
+                );
             }
         }
         for range in ranges {
@@ -367,6 +404,121 @@ impl<'a> SourceContext<'a> {
             }
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SyntaxIssue {
+    /// One-based physical line where parsing failed.
+    pub line: usize,
+    /// One-based byte column on the line.
+    pub column: usize,
+    /// Last physical line covered by the parser error, inclusive.
+    pub end_line: usize,
+    pub detail: String,
+}
+
+/// Locate syntax problems in the original source after supported kernel
+/// syntax adaptations. Returns at most the requested number of sites.
+pub fn inspect_syntax(source: &str, limit: usize) -> Result<Vec<SyntaxIssue>, FormatError> {
+    inspect_syntax_with_macros(source, &[], limit)
+}
+
+/// Locate syntax problems using the same statement-macro settings as formatting.
+pub fn inspect_syntax_with_config(
+    source: &str,
+    config: &crate::Config,
+    limit: usize,
+) -> Result<Vec<SyntaxIssue>, FormatError> {
+    inspect_syntax_with_macros(source, &config.rules.statement_macros, limit)
+}
+
+fn inspect_syntax_with_macros(
+    source: &str,
+    statement_macros: &[String],
+    limit: usize,
+) -> Result<Vec<SyntaxIssue>, FormatError> {
+    let context = SourceContext::parse(source, statement_macros)?;
+    Ok(syntax_issues(&context.tree, source, limit))
+}
+
+fn syntax_issues(tree: &Tree, source: &str, limit: usize) -> Vec<SyntaxIssue> {
+    const MAX_PREVIEW_CHARS: usize = 48;
+
+    let mut sites = Vec::new();
+    if !tree.root_node().has_error() || limit == 0 {
+        return sites;
+    }
+    walk(tree.root_node(), |node| {
+        if sites.len() == limit {
+            return;
+        }
+        let detail = if node.is_missing() {
+            format!("expected {:?}", node.kind())
+        } else if node.is_error() {
+            // Prefer the nested sites when recovery wrapped a large region in
+            // an ERROR node. They are usually closer to the triggering syntax.
+            if (0..node.child_count()).any(|i| node.child(i).is_some_and(|child| child.has_error()))
+            {
+                return;
+            }
+            let preview: String = source[node.byte_range()]
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(MAX_PREVIEW_CHARS)
+                .collect();
+            if preview.is_empty() {
+                "unexpected syntax".into()
+            } else {
+                format!("unexpected syntax near {preview:?}")
+            }
+        } else {
+            return;
+        };
+        let position = node.start_position();
+        let end = node.end_position();
+        let end_row = if end.column == 0 && end.row > position.row {
+            end.row - 1
+        } else {
+            end.row
+        };
+        let issue = SyntaxIssue {
+            line: position.row + 1,
+            column: position.column + 1,
+            end_line: end_row + 1,
+            detail,
+        };
+        if sites.last() != Some(&issue) {
+            sites.push(issue);
+        }
+    });
+    sites
+}
+
+fn syntax_diagnostic(tree: &Tree, source: &str) -> String {
+    const MAX_SITES: usize = 3;
+    let sites = syntax_issues(tree, source, MAX_SITES + 1);
+    let mut message = String::from("Tree-sitter could not parse C before preprocessing");
+    if !sites.is_empty() {
+        message.push_str(" at ");
+        use std::fmt::Write as _;
+        for (i, site) in sites.iter().take(MAX_SITES).enumerate() {
+            if i > 0 {
+                message.push_str(", ");
+            }
+            write!(
+                message,
+                "line {}, column {} ({})",
+                site.line, site.column, site.detail
+            )
+            .expect("writing to a String is infallible");
+        }
+        if sites.len() > MAX_SITES {
+            message.push_str(", …");
+        }
+    }
+    message
 }
 
 fn balanced_branches(transitions: &[&str], tokens: &[Vec<u8>]) -> bool {

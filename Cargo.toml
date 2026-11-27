@@ -1,0 +1,16 @@
+[package]
+name = "cformat"
+version = "0.1.0"
+edition = "2021"
+description = "Opt-in, source-preserving formatter for C"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
+similar = "2.7"
+tempfile = "3"
+thiserror = "2"
+tree-sitter = "0.25"
+tree-sitter-c = "0.24"
+walkdir = "2"

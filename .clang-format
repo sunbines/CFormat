@@ -1,0 +1,36 @@
+# CFormat 默认读取当前目录的 .clang-format。
+# 取消对应配置的注释即可启用。省略的选项保留源码现状。
+# 旧版 clang-format 使用 Cpp 指代 C/C++。CFormat 始终按 C 解析源码。
+Language: Cpp
+
+# 大括号预设：Attach、Linux、Mozilla、Stroustrup、Allman、
+# Whitesmiths、GNU、WebKit，或者 Custom。
+# BreakBeforeBraces: Linux
+
+# 自定义大括号布局时，将下面这组取消注释。
+# BraceWrapping 只有在 BreakBeforeBraces: Custom 时才生效。
+# BreakBeforeBraces: Custom
+# BraceWrapping:
+#   AfterFunction: true             # 函数左大括号另起一行
+#   AfterControlStatement: Never    # Never 同行，MultiLine 多行头换行，Always 总是换行
+#   AfterCaseLabel: false            # case 标签后的块左大括号同行
+#   AfterStruct: false               # struct 左大括号同行
+#   AfterEnum: false                 # enum 左大括号同行
+#   AfterUnion: false                # union 左大括号同行
+#   BeforeElse: false                # 尽量写成 } else
+#   BeforeWhile: false               # do-while 尽量写成 } while (...)
+#   IndentBraces: false              # 换行的大括号不额外缩进
+#   SplitEmptyFunction: false        # 左大括号已换行时，空函数写成一行 {}
+#   SplitEmptyRecord: false          # 左大括号已换行时，空 struct/union 的 {} 同行
+
+# 指针对齐。Left 为 int* p，Right 为 int *p，Middle 为 int * p。
+# 保留现有写法时，省略 PointerAlignment。
+# PointerAlignment: Right
+
+# 结构缩进。单独设置 UseTab 时，CFormat 只在行首转换 Tab 和空格。
+# IndentWidth: 4                    # 每层缩进的视觉列数
+# TabWidth: 4                       # Tab 的视觉列间距，单独设置不产生修改
+# UseTab: Never                     # Never 用空格，ForIndentation 或 Always 可用 Tab
+# IndentCaseLabels: false           # false 与 switch 对齐，true 多一级
+# IndentGotoLabels: false           # false 标签顶格，true 向外层缩进
+# SpaceBeforeParens: ControlStatements # if、for、while、switch 的左括号前一个空格
